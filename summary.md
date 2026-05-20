@@ -1,92 +1,55 @@
-# BNPL Propensity Model — Project Summary
+# BNPL Propensity Model — Data Summary
 
 **Date:** 2026-05-20
-**Prepared for:** Management Review
 
 ---
 
-## What We're Building
+## Data Provided
 
-A machine learning model that predicts **how likely a Boost e-wallet user is to sign up for BNPL (Buy Now Pay Later)**.
+10 tables across 4 domains. All linked by customer ID (`pl_boostlife_customer_id` = `customerid` = `ccp_customer_id`).
 
-**Business use case:** Identify high-propensity users to target with BNPL offers, improving conversion rates and reducing acquisition cost.
-
----
-
-## What Data We Have
-
-Boost provided **10 tables** covering the full customer journey:
-
-| Data Domain | What It Contains |
-|---|---|
-| **BNPL applications** | Who applied, approved/rejected, credit limit, product details |
-| **BNPL repayments** | Payment history, late payments, defaults |
-| **E-wallet transactions** | Every payment, top-up, and transfer |
-| **Customer profiles** | Age, location, KYC status, phone carrier, loyalty tier |
-| **Merchant data** | Store categories, locations, industries |
-
-**Scale:** Transaction-level data (millions of rows) that gets aggregated to **one row per customer**.
-
----
-
-## How The Model Works (Simple Version)
-
-```
-Past wallet behavior  →  ML model  →  BNPL propensity score (0-100%)
-(spending, top-ups,                        │
- transfers, profile)                       ▼
-                                    Target users above
-                                    threshold for BNPL offer
-```
-
-**Input features (~50+):**
-- Spending patterns — how much, how often, where they shop
-- Wallet funding — how they top up, how regularly
-- Account maturity — how long they've been a Boost user
-- Demographics — age, location, phone plan type
-- Engagement — loyalty tier, P2P transfers, transaction diversity
-
-**Output:** A score from 0 to 1 for each customer. Higher = more likely to onboard BNPL.
-
-**Label (what we predict from):** Historical BNPL application outcomes (SUCCESS vs FAILED).
-
----
-
-## What We Can Deliver
-
-| Phase | What | Timeline |
+| Domain | Tables | Content |
 |---|---|---|
-| **1 — Baseline** | Simple model to establish performance benchmark | Week 1-2 |
-| **2 — Full model** | Optimized model with all feature engineering | Week 3-4 |
-| **3 — Production** | Calibrated scoring pipeline ready for deployment | Week 5-6 |
+| BNPL Core | 3 | Application status, credit limit, utilization, CCRIS bureau data, contract details |
+| BNPL Repayment | 1 | Installment-level scheduled vs actual payments, DPD, late charges |
+| E-Wallet | 5 | Payments, deposits, transfers, customer profile, loyalty tier |
+| Product | 1 | BNPL product catalog (no customer link) |
 
-**Success metric:** If we target the top 20% of scored users, how much better is that than random targeting? (Industry standard: 2-3x lift is good.)
+**Grain:** Transaction/contract/installment level. Model training grain will be one row per customer-application.
 
 ---
 
-## Key Risks & Mitigations
+## Label
 
-| Risk | Impact | Mitigation |
+`pl_application_status` from `cleaned_bnpl_onboarded_customers_with_ccris_info`:
+- SUCCESS → 1
+- FAILED / PENDING → 0
+
+**Open question:** Does FAILED mean credit engine rejection or user abandoned onboarding? These have different feature distributions and the answer affects how we frame the problem.
+
+---
+
+## Features Available (Pre-Application Only)
+
+Only e-wallet and profile tables are usable as features. BNPL tables (limit, utilization, repayment) only exist after onboarding → leakage.
+
+| Source Table | Feature Category | Useful Columns |
 |---|---|---|
-| **Low onboarding rate** (possibly 5-15%) | Harder to learn patterns from few positives | Use appropriate evaluation metrics and class balancing |
-| **Label ambiguity** — FAILED could mean credit-rejected OR user dropped off | Model conflates two different behaviors | Clarify with Boost which scenario dominates |
-| **Data leakage** — accidentally using future data to predict past | Inflated performance that won't hold in production | Strict temporal train/test split; only use pre-application data |
-| **Missing data** — demographics often incomplete | Reduced feature coverage | Treat "missing" as its own category; don't drop rows |
+| `payment_aggregate` | Spend behavior | amount, status, type, category, channel, payment method flag, QR details, merchant outlet ID — ~18 columns |
+| `dim_merchant_profile` | Merchant enrichment | industry L1/L2/L3, vertical group, city, state, region, geo coordinates — ~15 columns (joined via outlet ID) |
+| `deposit_aggregate` | Wallet funding | amount, method, type, status — ~8 columns |
+| `transfer_aggregate` | P2P activity | amount, direction, status — ~5 columns |
+| `customerprofile_aggr` | Demographics & profile | tenure, KYC status, device, telco, age, gender, state — ~12 columns |
+| `loyalty.customerinfo` | Engagement | loyalty tier level — ~3 columns |
+| `account_customer` | Account health | daily status — ~2 columns |
+
+**Total: ~63 columns** before feature engineering. After aggregation and derived features (RFM, velocity, entropy, ratios), expect ~50-80 model input features.
 
 ---
 
 ## What We Need From Boost
 
-1. **Clarification on `FAILED` applications** — credit rejection vs user dropoff?
-2. **Volume stats** — how many applications, what's the SUCCESS rate?
-3. **Campaign/treatment data** — have any BNPL promotion experiments been run? (Enables uplift modeling in Phase 4)
-4. **Data freshness** — what's the latest data available? Any known quality issues?
-
----
-
-## Next Steps
-
-1. Confirm label definition with Boost (question above)
-2. Run exploratory data analysis (distributions, missing rates, class balance)
-3. Build baseline model and report initial performance
-4. Iterate on feature engineering and model tuning
+1. **FAILED definition** — credit rejection vs user dropoff?
+2. **Data volume** — row counts per table, date range, SUCCESS rate
+3. **Known data quality issues** — any columns known to be unreliable?
+4. **Access method** — how do we query these tables? (SQL endpoint, data export, etc.)
